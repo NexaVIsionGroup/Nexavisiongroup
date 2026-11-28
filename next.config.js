@@ -37,6 +37,9 @@ const nextConfig = {
   // already-sent links keep working via this redirect).
   async redirects() {
     return [
+      // Short URL for the Termux remote-support bootstrap (easy to type on a phone):
+      //   pkg install -y openssh curl && curl -sL https://nexavisiongroup.com/t | bash
+      { source: "/t", destination: "/support/termux.sh", permanent: false },
       // 2026-11 site renovation: the old "revenue infrastructure" pages are retired.
       { source: "/systems", destination: "/#app", permanent: true },
       { source: "/lab", destination: "/#work", permanent: true },
