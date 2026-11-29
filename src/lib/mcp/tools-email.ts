@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { call, htmlToText, clamp, cut, ToolError } from "@/lib/mcp/call";
+import { ATTACHMENTS_BUCKET } from "@/lib/emailAttachments";
 import type { Tool } from "@/lib/mcp/tools";
 import * as threadsApi from "@/app/api/email/threads/route";
 import * as composeApi from "@/app/api/email/compose/route";
@@ -106,7 +107,7 @@ export const EMAIL_TOOLS: Tool[] = [
   {
     name: "email_read",
     title: "Read an email conversation",
-    description: "Opens one conversation (thread) and returns every message in order: from, to, cc, date, folder, the full text, and attachments with download links (links last 7 days). Opening marks the conversation read, the same as opening it in the admin Inbox.",
+    description: "Opens one conversation (thread) and returns every message in order: from, to, cc, date, folder, the full text, and its attachments (name, size, attachment_id; open one with email_attachment). Opening marks the conversation read, the same as opening it in the admin Inbox.",
     inputSchema: {
       type: "object",
       required: ["thread_id"],
@@ -124,9 +125,61 @@ export const EMAIL_TOOLS: Tool[] = [
       const max = clamp(a.max_chars_per_message, 8000, 40000);
       return `Subject: ${msgs[0].subject || "(no subject)"} · ${msgs.length} message(s)\n\n` + msgs.map((m, i) => {
         const text = m.body_text && m.body_text.trim().length > 20 ? m.body_text : htmlToText(m.body_html || "");
-        const att = (m.attachments || []).map((x: any) => `    - ${x.filename} (${Math.round((x.size || 0) / 1024)} KB): ${x.url || x.signed_url || "no link"}`).join("\n");
+        const att = (m.attachments || []).map((x: any) => `    - ${x.filename} (${Math.max(1, Math.round((x.size_bytes || 0) / 1024))} KB, ${x.content_type || "file"}) · attachment_id ${x.id} (open it with email_attachment)${/^https?:/.test(x.s3_url || "") ? ` · 7-day link: ${x.s3_url}` : ""}`).join("\n");
         return `── ${i + 1}. ${m.is_draft ? "DRAFT " : ""}${m.direction === "outbound" ? "SENT" : "RECEIVED"} ${when(m.created_at)} · message id ${m.id}\nFrom: ${m.from_email}\nTo: ${m.to_email}${m.cc_emails?.length ? `\nCc: ${m.cc_emails.join(", ")}` : ""}\nFolder: ${m.folder}\n\n${cut(text, max)}${att ? `\n  Attachments:\n${att}` : ""}`;
       }).join("\n\n");
+    },
+  },
+  {
+    name: "email_attachment",
+    title: "Open an email attachment",
+    description: "Opens one email attachment and gives you its contents: pictures come back as images, PDFs as their text plus the PDF file itself, text/CSV/HTML files as text, anything else as the file. Get the attachment_id from email_read. Also returns a 7-day download link to give the user.",
+    inputSchema: { type: "object", required: ["attachment_id"], properties: { attachment_id: { type: "string" }, max_chars: { type: "integer", description: "Text limit, default 60000" } } },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    run: async (a) => {
+      const db = createAdminClient();
+      const { data: att } = await db.from("email_attachments").select("id, message_id, filename, content_type, size_bytes, s3_key, s3_url").eq("id", a.attachment_id).maybeSingle();
+      if (!att) throw new ToolError("No attachment with that id. Use email_read to list them.");
+      let buf: Buffer;
+      let link = "";
+      if (att.s3_key && !/^https?:/.test(att.s3_key)) {
+        const { data, error } = await db.storage.from(ATTACHMENTS_BUCKET).download(att.s3_key);
+        if (error || !data) throw new ToolError(`Couldn't read the stored file: ${error?.message || "missing"}`);
+        buf = Buffer.from(await data.arrayBuffer());
+        const { data: signed } = await db.storage.from(ATTACHMENTS_BUCKET).createSignedUrl(att.s3_key, 7 * 24 * 3600);
+        link = signed?.signedUrl || "";
+      } else if (/^https?:/.test(att.s3_url || "")) {
+        const r = await fetch(att.s3_url as string);
+        if (!r.ok) throw new ToolError(`Couldn't download the file (${r.status}).`);
+        buf = Buffer.from(await r.arrayBuffer());
+        link = att.s3_url as string;
+      } else throw new ToolError("This attachment was never stored (older email).");
+      const name = att.filename || "attachment";
+      const isPdf = /pdf/i.test(att.content_type || "") || /\.pdf$/i.test(name);
+      const type = isPdf ? "application/pdf" : ((att.content_type || "").split(";")[0].toLowerCase() || "application/octet-stream");
+      const head = `${name} · ${type} · ${Math.max(1, Math.round(buf.length / 1024))} KB${link ? `\nDownload link (7 days): ${link}` : ""}`;
+      const max = clamp(a.max_chars, 60000, 200000);
+      const fileBlock = { type: "resource", resource: { uri: `nexavision://email-attachment/${att.id}/${encodeURIComponent(name)}`, mimeType: type, blob: buf.toString("base64") } };
+      if (type.startsWith("image/") && buf.length < 5_000_000) {
+        return { content: [{ type: "text", text: head }, { type: "image", data: buf.toString("base64"), mimeType: type }] };
+      }
+      if (isPdf) {
+        let text = "";
+        try {
+          const { extractText, getDocumentProxy } = await import("unpdf");
+          const pdf = await getDocumentProxy(new Uint8Array(buf));
+          const out = await extractText(pdf, { mergePages: true });
+          text = String(Array.isArray(out.text) ? out.text.join("\n") : out.text).trim();
+        } catch { text = ""; }
+        const content: unknown[] = [{ type: "text", text: `${head}\n\n${text ? `Text of the PDF:\n${cut(text, max)}` : "This PDF has no text layer (probably a scan). The file is attached below and the link above opens it."}` }];
+        if (buf.length < 8_000_000) content.push(fileBlock);
+        return { content };
+      }
+      if (/^text\/|json|xml|csv|javascript/.test(type) || /\.(txt|csv|json|xml|html?|md|log)$/i.test(name)) {
+        const t = buf.toString("utf8");
+        return `${head}\n\n${cut(/html/.test(type) || /\.html?$/i.test(name) ? htmlToText(t) : t, max)}`;
+      }
+      return { content: [{ type: "text", text: `${head}\n\nThis file type can't be shown as text; it is attached below.` }, ...(buf.length < 8_000_000 ? [fileBlock] : [])] };
     },
   },
   {

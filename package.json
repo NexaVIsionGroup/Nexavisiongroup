@@ -41,6 +41,7 @@
     "svix": "^1.88.0",
     "tailwind-merge": "^2.6.0",
     "three": "^0.169.0",
+    "unpdf": "^2.2.3",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
