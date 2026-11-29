@@ -30,6 +30,9 @@ export default function AdminLogin() {
       return;
     }
 
+    // Back to where the visitor was sent from (e.g. the Claude connector screen), same-site paths only
+    const next = new URLSearchParams(window.location.search).get("next") || "";
+    if (next.startsWith("/admin/") && !next.startsWith("//")) { window.location.assign(next); return; }
     router.replace("/admin");
   };
 

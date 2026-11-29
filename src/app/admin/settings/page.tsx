@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { loadSaved, fetchJson } from "@/lib/admin/cache";
+import ClaudeConnectorCard from "@/components/admin/ClaudeConnectorCard";
 
 interface EmailAccount {
   id: string;
@@ -246,6 +247,9 @@ export default function SettingsPage() {
             </div>
           )}
         </div>
+
+        {/* ── Claude connector ── */}
+        <ClaudeConnectorCard />
 
         {/* ── Team & Access ── */}
         <div className="nv-glass rounded-nv-lg p-5">

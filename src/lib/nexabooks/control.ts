@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import { notifyDb } from "@/lib/notify";
 import { billingAction, billingStatus } from "@/lib/proposals/server";
+import { connectorActor } from "@/lib/mcp/actor";
 
 // The NexaBooks control centre: customers, plans, invitations, support visits (through NexaBooks' control API)
 // and their monthly card billing (through the same billing engine as proposals, keyed "nb-<slug>").
@@ -12,6 +13,8 @@ export const SITE = "https://nexavisiongroup.com";
 
 /** Only full admins (admin_users.role = "admin") manage NexaBooks customers. Returns their name for the audit trail. */
 export async function requireBooksAdmin(): Promise<{ email: string; name: string } | null> {
+  const viaClaude = connectorActor.getStore();     // Claude connector call: the admin was checked by its sign-in token
+  if (viaClaude) return viaClaude;
   const jar = cookies();
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     cookies: { getAll: () => jar.getAll(), setAll: () => {} },

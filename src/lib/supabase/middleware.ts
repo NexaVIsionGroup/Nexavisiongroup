@@ -61,6 +61,9 @@ export async function updateSession(request: NextRequest) {
     if (!user) {
       const url = request.nextUrl.clone();
       url.pathname = "/admin/login";
+      url.search = "";
+      // Claude connector sign-in: come back to the "Allow Claude?" screen after logging in
+      if (pathname.startsWith("/admin/connect")) url.searchParams.set("next", pathname + request.nextUrl.search);
       return NextResponse.redirect(url);
     }
   }
@@ -68,6 +71,9 @@ export async function updateSession(request: NextRequest) {
   // Redirect logged-in users away from login
   if (pathname === "/admin/login" && user) {
     const url = request.nextUrl.clone();
+    const next = url.searchParams.get("next") || "";
+    if (next.startsWith("/admin/connect")) return NextResponse.redirect(new URL(next, request.url));
+    url.search = "";
     url.pathname = "/admin";
     return NextResponse.redirect(url);
   }
