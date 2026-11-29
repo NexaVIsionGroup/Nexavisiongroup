@@ -390,7 +390,7 @@ async function rackJson(method: "GET" | "POST", path: string, opts: { query?: Re
   if (!r.ok) throw new ToolError(`Rack: ${j.error || r.status}`);
   return j;
 }
-const ROOT_HELP = "root: nexadrive (default) = C:\NexaDrive on the rack, with Autel (the Autel tablet's scans and reports), Downloads and Reports inside; autel = the old C:\NexaDrive-Autel if it comes back. path is relative inside the root, e.g. Autel/2026-11-29_12-16-13.pdf";
+const ROOT_HELP = "root: nexadrive (default) = C:\\NexaDrive on the rack, with Autel (the Autel tablet's scans and reports), Downloads and Reports inside; autel = the old C:\\NexaDrive-Autel if it comes back. path is relative inside the root, e.g. Autel/2026-11-29_12-16-13.pdf";
 const rackView = areaTool("rack_files_view", "View rack folders", `Files in the shop's synced folders on the rack computer. ${ROOT_HELP}.`, {
   roots: { help: "which folders exist", run: () => rackJson("GET", "roots") },
   list: { help: "files and subfolders in root/path (newest info, sizes)", run: (a) => rackJson("GET", "list", { query: { root: a.root || "nexadrive", path: a.path } }) },
