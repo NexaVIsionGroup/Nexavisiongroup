@@ -7,11 +7,9 @@ import { createAdminClient } from "@/lib/supabase/server";
  * Sign-in for the NexaVision connector in the Claude app (OAuth 2.1 + PKCE, the way Claude adds custom connectors).
  *
  * Nothing is stored per client or per token: client ids, codes and tokens are HMAC-signed with MCP_OAUTH_SECRET.
- * The only stored state is one small JSON object in the private Storage bucket `admin-config` (`claude-connector.json`):
- *   gen   — bumped by "Disconnect Claude" in Settings; every token carries the gen it was made under, so one bump
- *           signs Claude out everywhere.
- *   used  — sign-in codes already exchanged (a code works once).
- *   last  — when Claude last used the connector (shown in Settings).
+ * The only stored state is a few marker files in the private Storage bucket `admin-config` (see "stored state"):
+ * the gen ("Disconnect Claude" bumps it; every token carries the gen it was made under, so one bump signs Claude out
+ * everywhere), the sign-in codes already used (a code works once), and when Claude connected / last used it.
  * Only an admin_users row with role "admin" can approve the connection, and every call re-checks that role.
  */
 
@@ -66,58 +64,58 @@ export type Client = { r: string[]; n: string; t: number };
 export const readClient = (clientId: string) => verify<Client>("client", clientId);
 
 // ---- stored state -------------------------------------------------------------------------------------------
+// Storage downloads go through a CDN cache, so nothing here is read by downloading: state lives in object NAMES
+// and timestamps, read with list() (never cached), and "used once" relies on upload refusing an existing name.
+//   claude-connector/gen/<n>          — highest n = current gen ("Disconnect Claude" adds n+1)
+//   claude-connector/used/<code id>   — a sign-in code that was exchanged (upload with upsert:false = atomic)
+//   claude-connector/state/connected  — touched when Claude connects; state/last when it is used
 const BUCKET = "admin-config";
-const OBJECT = "claude-connector.json";
-type State = { gen: number; used: { j: string; e: number }[]; last?: string; connected?: string };
-let cache: { s: State; t: number } | null = null;
+const ROOT = "claude-connector";
+const sb = () => createAdminClient().storage.from(BUCKET);
+const mark = (path: string, upsert = true) => sb().upload(`${ROOT}/${path}`, Buffer.from(String(Date.now())), { upsert, contentType: "text/plain", cacheControl: "0" });
+let genCache: { gen: number; t: number } | null = null;
 
-export async function getState(fresh = false): Promise<State> {
-  if (!fresh && cache && Date.now() - cache.t < 30_000) return cache.s;
-  let s: State = { gen: 1, used: [] };
-  try {
-    const { data } = await createAdminClient().storage.from(BUCKET).download(OBJECT);
-    if (data) {
-      const p = JSON.parse(await data.text());
-      s = { gen: Number(p.gen) || 1, used: Array.isArray(p.used) ? p.used : [], last: p.last, connected: p.connected };
-    }
-  } catch { /* first use */ }
-  cache = { s, t: Date.now() };
-  return s;
+async function ensureBucket() { await createAdminClient().storage.createBucket(BUCKET, { public: false }).catch(() => {}); }
+
+export async function currentGen(fresh = false): Promise<number> {
+  if (!fresh && genCache && Date.now() - genCache.t < 30_000) return genCache.gen;
+  const { data } = await sb().list(`${ROOT}/gen`, { limit: 1000 });
+  const gen = Math.max(1, ...(data || []).map((f) => Number(f.name)).filter((n) => Number.isFinite(n)));
+  genCache = { gen, t: Date.now() };
+  return gen;
 }
 
-export async function saveState(s: State): Promise<void> {
-  const sb = createAdminClient();
-  await sb.storage.createBucket(BUCKET, { public: false }).catch(() => {});
-  s.used = s.used.filter((u) => u.e > now());
-  const { error } = await sb.storage.from(BUCKET).upload(OBJECT, Buffer.from(JSON.stringify(s)), { upsert: true, contentType: "application/json" });
-  if (error) throw new Error(`connector state: ${error.message}`);
-  cache = { s, t: Date.now() };
+export async function getState(): Promise<{ gen: number; connected?: string; last?: string }> {
+  const [gen, { data }] = await Promise.all([currentGen(true), sb().list(`${ROOT}/state`)]);
+  const at = (n: string) => { const f = (data || []).find((x) => x.name === n); return f ? (f.updated_at || f.created_at || undefined) : undefined; };
+  const connected = at("connected"), last = at("last");
+  // a connection made before the latest Disconnect doesn't count
+  const disc = await sb().list(`${ROOT}/gen`, { limit: 1000 }).then(({ data: g }) => (g || []).find((f) => Number(f.name) === gen)?.created_at);
+  const live = connected && (!disc || connected > disc) ? connected : undefined;
+  return { gen, connected: live, last: live ? last : undefined };
 }
 
 /** Marks a sign-in code as used. False if it was already used. */
-export async function useCode(j: string, e: number): Promise<boolean> {
-  const s = await getState(true);
-  if (s.used.some((u) => u.j === j)) return false;
-  s.used.push({ j, e });
-  s.connected = new Date().toISOString();
-  await saveState(s);
+export async function useCode(j: string, _e: number): Promise<boolean> {
+  await ensureBucket();
+  const { error } = await mark(`used/${j.replace(/[^A-Za-z0-9_-]/g, "")}`, false);
+  if (error) return false;              // already exists → this code was used before
+  await mark("state/connected").catch(() => {});
   return true;
 }
 
 export async function disconnectAll(): Promise<void> {
-  const s = await getState(true);
-  s.gen += 1;
-  s.connected = undefined;
-  await saveState(s);
+  await ensureBucket();
+  const next = (await currentGen(true)) + 1;
+  await mark(`gen/${next}`);
+  genCache = { gen: next, t: Date.now() };
 }
 
 let lastSeenWrite = 0;
 export async function touch(): Promise<void> {
   if (Date.now() - lastSeenWrite < 10 * 60_000) return;   // at most every 10 minutes per server instance
   lastSeenWrite = Date.now();
-  const s = await getState(true);
-  s.last = new Date().toISOString();
-  await saveState(s).catch(() => {});
+  await mark("state/last").catch(() => {});
 }
 
 // ---- who is signed in -----------------------------------------------------------------------------------------
@@ -150,7 +148,7 @@ export type Access = { t: "a"; u: string; m: string; c: string; g: number; e: nu
 export type Refresh = { t: "r"; u: string; m: string; c: string; g: number; e: number; j: string };
 
 export async function issueTokens(u: string, m: string, c: string) {
-  const { gen } = await getState(true);
+  const gen = await currentGen(true);
   const access = sign("access", { t: "a", u, m, c, g: gen, e: now() + ACCESS_TTL } satisfies Access);
   const refresh = sign("refresh", { t: "r", u, m, c, g: gen, e: now() + REFRESH_TTL, j: nonce() } satisfies Refresh);
   return { access_token: access, token_type: "Bearer", expires_in: ACCESS_TTL, refresh_token: refresh, scope: "admin" };
@@ -161,8 +159,7 @@ export async function checkBearer(header: string | null): Promise<Access | null>
   const tok = header?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
   const a = verify<Access>("access", tok);
   if (!a || a.t !== "a") return null;
-  const { gen } = await getState();
-  if (a.g !== gen) return null;
+  if (a.g !== (await currentGen())) return null;
   if (!(await isFullAdmin(a.m))) return null;
   return a;
 }

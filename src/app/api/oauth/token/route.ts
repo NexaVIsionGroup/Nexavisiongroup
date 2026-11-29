@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verify, pkceOk, useCode, issueTokens, getState, isFullAdmin, readClient } from "@/lib/mcp/oauth";
+import { verify, pkceOk, useCode, issueTokens, currentGen, isFullAdmin, readClient } from "@/lib/mcp/oauth";
 
 // Token endpoint for the Claude connector: sign-in code → tokens (with PKCE), and refresh. See src/lib/mcp/oauth.ts.
 export const dynamic = "force-dynamic";
@@ -30,8 +30,7 @@ export async function POST(req: NextRequest) {
     const r = verify<{ t: string; u: string; m: string; c: string; g: number }>("refresh", f.refresh_token);
     if (!r || r.t !== "r") return fail("invalid_grant", "Sign-in expired. Connect again.");
     if (f.client_id && f.client_id !== r.c) return fail("invalid_grant", "Token was made for another client.");
-    const { gen } = await getState(true);
-    if (r.g !== gen) return fail("invalid_grant", "Claude was disconnected in NexaVision Settings. Connect again.");
+    if (r.g !== (await currentGen(true))) return fail("invalid_grant", "Claude was disconnected in NexaVision Settings. Connect again.");
     if (!(await isFullAdmin(r.m))) return fail("invalid_grant", "This account is no longer a NexaVision admin.");
     return NextResponse.json(await issueTokens(r.u, r.m, r.c), { headers: cors });
   }

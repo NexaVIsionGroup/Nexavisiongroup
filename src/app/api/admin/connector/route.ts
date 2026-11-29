@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   if (!(await browserAdmin())) return NextResponse.json({ error: "Admins only" }, { status: 403 });
-  const s = await getState(true);
+  const s = await getState();
   return NextResponse.json({ connected: s.connected || null, last_used: s.last || null, address: "https://nexavisiongroup.com/api/mcp" }, { headers: { "Cache-Control": "no-store" } });
 }
 
