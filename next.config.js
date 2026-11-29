@@ -40,6 +40,9 @@ const nextConfig = {
       // Short URL for the Termux remote-support bootstrap (easy to type on a phone):
       //   pkg install -y openssh curl && curl -sL https://nexavisiongroup.com/t | bash
       { source: "/t", destination: "/support/termux.sh", permanent: false },
+      // Short URL for the Termux Syncthing bootstrap (device folder <-> rack sync):
+      //   curl -sL https://nexavisiongroup.com/sync | bash
+      { source: "/sync", destination: "/support/syncthing.sh", permanent: false },
       // 2026-11 site renovation: the old "revenue infrastructure" pages are retired.
       { source: "/systems", destination: "/#app", permanent: true },
       { source: "/lab", destination: "/#work", permanent: true },
