@@ -1,6 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { call, htmlToText, clamp, cut, ToolError } from "@/lib/mcp/call";
 import { ATTACHMENTS_BUCKET } from "@/lib/emailAttachments";
+import { fileToContent, kb } from "@/lib/mcp/files";
 import type { Tool } from "@/lib/mcp/tools";
 import * as threadsApi from "@/app/api/email/threads/route";
 import * as composeApi from "@/app/api/email/compose/route";
@@ -155,31 +156,9 @@ export const EMAIL_TOOLS: Tool[] = [
         link = att.s3_url as string;
       } else throw new ToolError("This attachment was never stored (older email).");
       const name = att.filename || "attachment";
-      const isPdf = /pdf/i.test(att.content_type || "") || /\.pdf$/i.test(name);
-      const type = isPdf ? "application/pdf" : ((att.content_type || "").split(";")[0].toLowerCase() || "application/octet-stream");
-      const head = `${name} · ${type} · ${Math.max(1, Math.round(buf.length / 1024))} KB${link ? `\nDownload link (7 days): ${link}` : ""}`;
-      const max = clamp(a.max_chars, 60000, 200000);
-      const fileBlock = { type: "resource", resource: { uri: `nexavision://email-attachment/${att.id}/${encodeURIComponent(name)}`, mimeType: type, blob: buf.toString("base64") } };
-      if (type.startsWith("image/") && buf.length < 5_000_000) {
-        return { content: [{ type: "text", text: head }, { type: "image", data: buf.toString("base64"), mimeType: type }] };
-      }
-      if (isPdf) {
-        let text = "";
-        try {
-          const { extractText, getDocumentProxy } = await import("unpdf");
-          const pdf = await getDocumentProxy(new Uint8Array(buf));
-          const out = await extractText(pdf, { mergePages: true });
-          text = String(Array.isArray(out.text) ? out.text.join("\n") : out.text).trim();
-        } catch { text = ""; }
-        const content: unknown[] = [{ type: "text", text: `${head}\n\n${text ? `Text of the PDF:\n${cut(text, max)}` : "This PDF has no text layer (probably a scan). The file is attached below and the link above opens it."}` }];
-        if (buf.length < 8_000_000) content.push(fileBlock);
-        return { content };
-      }
-      if (/^text\/|json|xml|csv|javascript/.test(type) || /\.(txt|csv|json|xml|html?|md|log)$/i.test(name)) {
-        const t = buf.toString("utf8");
-        return `${head}\n\n${cut(/html/.test(type) || /\.html?$/i.test(name) ? htmlToText(t) : t, max)}`;
-      }
-      return { content: [{ type: "text", text: `${head}\n\nThis file type can't be shown as text; it is attached below.` }, ...(buf.length < 8_000_000 ? [fileBlock] : [])] };
+      const head = `${name} · ${att.content_type || "file"} · ${kb(buf.length)}${link ? `
+Download link (7 days): ${link}` : ""}`;
+      return fileToContent(buf, name, att.content_type || "", head, clamp(a.max_chars, 60000, 200000));
     },
   },
   {

@@ -1,5 +1,7 @@
 import { createAdminClient } from "@/lib/supabase/server";
 import { call, scrub, htmlToText, clamp, cut, ToolError } from "@/lib/mcp/call";
+import { fileToContent, kb } from "@/lib/mcp/files";
+import { ATTACHMENTS_BUCKET } from "@/lib/emailAttachments";
 import type { Tool } from "@/lib/mcp/tools";
 import * as notificationsApi from "@/app/api/admin/notifications/route";
 import * as proposalsApi from "@/app/api/admin/proposals/route";
@@ -367,6 +369,59 @@ const devicesChange = areaTool("devices_change", "Control phones and devices", "
   command: { help: "POST to a path, the same as the Devices page buttons: /<id>/tap data {x,y}; /<id>/key data {code} (Android keycode); /<id>/shell data {cmd, confirm?}; /<id>/cmd data {cmd, arg?} (cmd ids come from /devices, e.g. unlock); /<id>/hotspot and /<id>/beacon data {action, …}. Take a screenshot after to see the result", run: (a) => call(H(devicesApi.POST), "POST", "/api/admin/devices", { query: { path: devicePath(a.path) }, body: obj(a.data) }) },
 }, false, { path: { type: "string" } });
 
+// ── Rack folders (C:\NexaDrive-Autel, C:\NexaDrive) through the rack backend (phonectl rackfiles.py) ───────
+const PCC = (process.env.PHONE_API_URL || "https://ai.nexavisiongroup.com/pcc").replace(/\/$/, "");
+async function rack(method: "GET" | "POST", path: string, opts: { query?: Record<string, unknown>; body?: unknown } = {}) {
+  const u = new URL(`${PCC}/files/${path}`);
+  for (const [k, v] of Object.entries(opts.query || {})) if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
+  let r: Response;
+  try {
+    r = await fetch(u, {
+      method, cache: "no-store", signal: AbortSignal.timeout(50_000),
+      headers: { Authorization: `Bearer ${process.env.PHONE_API_TOKEN || ""}`, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (e) { throw new ToolError(`The rack didn't answer (${e instanceof Error ? e.message : e}). It may be off or offline.`); }
+  return r;
+}
+async function rackJson(method: "GET" | "POST", path: string, opts: { query?: Record<string, unknown>; body?: unknown } = {}) {
+  const r = await rack(method, path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new ToolError(`Rack: ${j.error || r.status}`);
+  return j;
+}
+const ROOT_HELP = "root: autel (C:\\NexaDrive-Autel, the Autel tablet's scans and reports) or nexadrive (C:\\NexaDrive, once it exists). path is relative inside it, e.g. 2026/report.pdf";
+const rackView = areaTool("rack_files_view", "View rack folders", `Files in the shop's synced folders on the rack computer. ${ROOT_HELP}.`, {
+  roots: { help: "which folders exist", run: () => rackJson("GET", "roots") },
+  list: { help: "files and subfolders in root/path (newest info, sizes)", run: (a) => rackJson("GET", "list", { query: { root: a.root || "autel", path: a.path } }) },
+  search: { help: "find files or folders whose name contains `query`", run: (a) => rackJson("GET", "search", { query: { root: a.root || "autel", q: need(a.query, "query") } }) },
+  read: { help: "open the file at root/path: pictures as images, PDFs as text + file, text as text", run: async (a) => {
+    const r = await rack("GET", "get", { query: { root: a.root || "autel", path: need(a.path, "path") } });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); throw new ToolError(`Rack: ${j.error || r.status}`); }
+    const buf = Buffer.from(await r.arrayBuffer());
+    const name = String(a.path).split(/[\\/]/).pop() || "file";
+    const ct = r.headers.get("content-type") || "";
+    return fileToContent(buf, name, ct, `${a.path} · ${ct || "file"} · ${kb(buf.length)} (on the rack)`);
+  } },
+}, true, { root: { type: "string", enum: ["autel", "nexadrive"] }, path: { type: "string" }, query: { type: "string" } });
+const rackChange = areaTool("rack_files_change", "Change rack folders", `Saves, moves, makes folders in and deletes files from the shop's synced rack folders. Deleted items go to C:\\NexaDrive-Trash on the rack, never deleted for good. Changes sync to the other devices on these folders. ${ROOT_HELP}.`, {
+  save_text: { help: "data: { path, text, overwrite? }", run: (a) => { const d = obj(a.data); return rackJson("POST", "put", { body: { root: a.root || "autel", path: need(d.path, "data.path"), text: String(d.text ?? ""), overwrite: !!d.overwrite } }); } },
+  save_base64: { help: "data: { path, base64, overwrite? } — any file up to ~3 MB", run: (a) => { const d = obj(a.data); return rackJson("POST", "put", { body: { root: a.root || "autel", path: need(d.path, "data.path"), base64: need(d.base64, "data.base64"), overwrite: !!d.overwrite } }); } },
+  copy_email_attachment: { help: "save an email attachment into the folder. data: { attachment_id, path? (default: its file name), overwrite? }", run: async (a) => {
+    const d = obj(a.data);
+    const db = createAdminClient();
+    const { data: att } = await db.from("email_attachments").select("filename, s3_key").eq("id", need(d.attachment_id, "data.attachment_id")).maybeSingle();
+    if (!att?.s3_key) throw new ToolError("No stored attachment with that id.");
+    const { data: file, error } = await db.storage.from(ATTACHMENTS_BUCKET).download(att.s3_key);
+    if (error || !file) throw new ToolError(`Couldn't read the attachment: ${error?.message || "missing"}`);
+    const b64 = Buffer.from(await file.arrayBuffer()).toString("base64");
+    return rackJson("POST", "put", { body: { root: a.root || "autel", path: d.path || att.filename, base64: b64, overwrite: !!d.overwrite } });
+  } },
+  mkdir: { help: "data: { path }", run: (a) => rackJson("POST", "mkdir", { body: { root: a.root || "autel", path: need(obj(a.data).path, "data.path") } }) },
+  move: { help: "move or rename. data: { from, to }", run: (a) => rackJson("POST", "move", { body: { root: a.root || "autel", from: need(obj(a.data).from, "data.from"), to: need(obj(a.data).to, "data.to") } }) },
+  delete: { help: "move data.path to the rack trash (C:\\NexaDrive-Trash)", run: (a) => rackJson("POST", "delete", { body: { root: a.root || "autel", path: need(obj(a.data).path, "data.path") } }) },
+}, false, { root: { type: "string", enum: ["autel", "nexadrive"] } });
+
 // ── Bookkeeping customers (NexaBooks) ───────────────────────────────────────────────────────────────────────────
 const booksView = areaTool("bookkeeping_view", "View bookkeeping customers", "NexaBooks customers (the bookkeeping service NexaVision sells): plans, people, banks, activity, support visits and monthly card billing.", {
   list: { help: "every bookkeeping customer with billing, and the plans", run: () => call(H(booksApi.GET), "GET", "/api/admin/books") },
@@ -450,5 +505,5 @@ export const ADMIN_TOOLS: Tool[] = [
   documentsView, documentsChange, questionnairesView, questionnairesChange,
   verifyView, verifyChange, storeView, storeChange, analytics,
   videoView, videoChange, vmView, vmChange, driveView, driveChange,
-  devicesView, devicesChange, booksView, booksChange, mailboxSettings, records,
+  devicesView, devicesChange, rackView, rackChange, booksView, booksChange, mailboxSettings, records,
 ];
