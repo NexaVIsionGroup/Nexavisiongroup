@@ -390,23 +390,23 @@ async function rackJson(method: "GET" | "POST", path: string, opts: { query?: Re
   if (!r.ok) throw new ToolError(`Rack: ${j.error || r.status}`);
   return j;
 }
-const ROOT_HELP = "root: autel (C:\\NexaDrive-Autel, the Autel tablet's scans and reports) or nexadrive (C:\\NexaDrive, once it exists). path is relative inside it, e.g. 2026/report.pdf";
+const ROOT_HELP = "root: nexadrive (default) = C:\NexaDrive on the rack, with Autel (the Autel tablet's scans and reports), Downloads and Reports inside; autel = the old C:\NexaDrive-Autel if it comes back. path is relative inside the root, e.g. Autel/2026-11-29_12-16-13.pdf";
 const rackView = areaTool("rack_files_view", "View rack folders", `Files in the shop's synced folders on the rack computer. ${ROOT_HELP}.`, {
   roots: { help: "which folders exist", run: () => rackJson("GET", "roots") },
-  list: { help: "files and subfolders in root/path (newest info, sizes)", run: (a) => rackJson("GET", "list", { query: { root: a.root || "autel", path: a.path } }) },
-  search: { help: "find files or folders whose name contains `query`", run: (a) => rackJson("GET", "search", { query: { root: a.root || "autel", q: need(a.query, "query") } }) },
+  list: { help: "files and subfolders in root/path (newest info, sizes)", run: (a) => rackJson("GET", "list", { query: { root: a.root || "nexadrive", path: a.path } }) },
+  search: { help: "find files or folders whose name contains `query`", run: (a) => rackJson("GET", "search", { query: { root: a.root || "nexadrive", q: need(a.query, "query") } }) },
   read: { help: "open the file at root/path: pictures as images, PDFs as text + file, text as text", run: async (a) => {
-    const r = await rack("GET", "get", { query: { root: a.root || "autel", path: need(a.path, "path") } });
+    const r = await rack("GET", "get", { query: { root: a.root || "nexadrive", path: need(a.path, "path") } });
     if (!r.ok) { const j = await r.json().catch(() => ({})); throw new ToolError(`Rack: ${j.error || r.status}`); }
     const buf = Buffer.from(await r.arrayBuffer());
     const name = String(a.path).split(/[\\/]/).pop() || "file";
     const ct = r.headers.get("content-type") || "";
     return fileToContent(buf, name, ct, `${a.path} · ${ct || "file"} · ${kb(buf.length)} (on the rack)`);
   } },
-}, true, { root: { type: "string", enum: ["autel", "nexadrive"] }, path: { type: "string" }, query: { type: "string" } });
+}, true, { root: { type: "string", enum: ["nexadrive", "autel"] }, path: { type: "string" }, query: { type: "string" } });
 const rackChange = areaTool("rack_files_change", "Change rack folders", `Saves, moves, makes folders in and deletes files from the shop's synced rack folders. Deleted items go to C:\\NexaDrive-Trash on the rack, never deleted for good. Changes sync to the other devices on these folders. ${ROOT_HELP}.`, {
-  save_text: { help: "data: { path, text, overwrite? }", run: (a) => { const d = obj(a.data); return rackJson("POST", "put", { body: { root: a.root || "autel", path: need(d.path, "data.path"), text: String(d.text ?? ""), overwrite: !!d.overwrite } }); } },
-  save_base64: { help: "data: { path, base64, overwrite? } — any file up to ~3 MB", run: (a) => { const d = obj(a.data); return rackJson("POST", "put", { body: { root: a.root || "autel", path: need(d.path, "data.path"), base64: need(d.base64, "data.base64"), overwrite: !!d.overwrite } }); } },
+  save_text: { help: "data: { path, text, overwrite? }", run: (a) => { const d = obj(a.data); return rackJson("POST", "put", { body: { root: a.root || "nexadrive", path: need(d.path, "data.path"), text: String(d.text ?? ""), overwrite: !!d.overwrite } }); } },
+  save_base64: { help: "data: { path, base64, overwrite? } — any file up to ~3 MB", run: (a) => { const d = obj(a.data); return rackJson("POST", "put", { body: { root: a.root || "nexadrive", path: need(d.path, "data.path"), base64: need(d.base64, "data.base64"), overwrite: !!d.overwrite } }); } },
   copy_email_attachment: { help: "save an email attachment into the folder. data: { attachment_id, path? (default: its file name), overwrite? }", run: async (a) => {
     const d = obj(a.data);
     const db = createAdminClient();
@@ -415,12 +415,12 @@ const rackChange = areaTool("rack_files_change", "Change rack folders", `Saves, 
     const { data: file, error } = await db.storage.from(ATTACHMENTS_BUCKET).download(att.s3_key);
     if (error || !file) throw new ToolError(`Couldn't read the attachment: ${error?.message || "missing"}`);
     const b64 = Buffer.from(await file.arrayBuffer()).toString("base64");
-    return rackJson("POST", "put", { body: { root: a.root || "autel", path: d.path || att.filename, base64: b64, overwrite: !!d.overwrite } });
+    return rackJson("POST", "put", { body: { root: a.root || "nexadrive", path: d.path || att.filename, base64: b64, overwrite: !!d.overwrite } });
   } },
-  mkdir: { help: "data: { path }", run: (a) => rackJson("POST", "mkdir", { body: { root: a.root || "autel", path: need(obj(a.data).path, "data.path") } }) },
-  move: { help: "move or rename. data: { from, to }", run: (a) => rackJson("POST", "move", { body: { root: a.root || "autel", from: need(obj(a.data).from, "data.from"), to: need(obj(a.data).to, "data.to") } }) },
-  delete: { help: "move data.path to the rack trash (C:\\NexaDrive-Trash)", run: (a) => rackJson("POST", "delete", { body: { root: a.root || "autel", path: need(obj(a.data).path, "data.path") } }) },
-}, false, { root: { type: "string", enum: ["autel", "nexadrive"] } });
+  mkdir: { help: "data: { path }", run: (a) => rackJson("POST", "mkdir", { body: { root: a.root || "nexadrive", path: need(obj(a.data).path, "data.path") } }) },
+  move: { help: "move or rename. data: { from, to }", run: (a) => rackJson("POST", "move", { body: { root: a.root || "nexadrive", from: need(obj(a.data).from, "data.from"), to: need(obj(a.data).to, "data.to") } }) },
+  delete: { help: "move data.path to the rack trash (C:\\NexaDrive-Trash)", run: (a) => rackJson("POST", "delete", { body: { root: a.root || "nexadrive", path: need(obj(a.data).path, "data.path") } }) },
+}, false, { root: { type: "string", enum: ["nexadrive", "autel"] } });
 
 // ── Bookkeeping customers (NexaBooks) ───────────────────────────────────────────────────────────────────────────
 const booksView = areaTool("bookkeeping_view", "View bookkeeping customers", "NexaBooks customers (the bookkeeping service NexaVision sells): plans, people, banks, activity, support visits and monthly card billing.", {
