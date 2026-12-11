@@ -23,6 +23,7 @@ import {
   ExternalLink,
   ClipboardList,
   Film,
+  Gamepad2,
   HardDrive,
   BookOpenCheck,
   WalletCards,
@@ -61,6 +62,7 @@ const navItems: NavItem[] = [
   { label: "Devices", icon: Smartphone, path: "/admin/devices" },
   { label: "Phone Store", icon: ShoppingBag, path: "/admin/phones" },
   { label: "Nexa Video", icon: Film, path: "/admin/nexavideo" },
+    { label: "Nexa Play", icon: Gamepad2, path: "/admin/nexaplay" },
   { label: "NEXA AI", icon: Sparkles, path: "https://ai.nexavisiongroup.com", external: true },
   { label: "Settings", icon: Settings, path: "/admin/settings" },
 ];
