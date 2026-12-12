@@ -712,19 +712,19 @@ export default function DevicesPage() {
                             }>
                             {liveOpen ? (
                               <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
+                                {/* VIEW ONLY: the iframe is made non-interactive (pointer-events:none) so NO
+                                    tap/swipe reaches the phone — and unlike a transparent overlay this survives
+                                    fullscreen. We also strip the iframe's own fullscreen permission in view mode
+                                    so the console can't self-fullscreen its video above the block; the only
+                                    fullscreen path is our button (fullscreens this container, keeping the block).
+                                    The picture stays fully visible; our floating controls stay clickable. */}
                                 <iframe src={selDev.control_url} title="Live control"
-                                  allow="fullscreen; clipboard-read; clipboard-write; autoplay" allowFullScreen
-                                  className="w-full h-[72vh] border-0 bg-black" />
-                                {/* VIEW ONLY: a transparent catcher sits over the stream and swallows every
-                                    tap/swipe so nothing reaches the phone. It does NOT black the picture out —
-                                    you still see the live screen. Our own controls float ABOVE it (higher z) so
-                                    Take control / Fullscreen / Disconnect keep working, including in fullscreen. */}
+                                  allow={mode === "view" ? "autoplay" : "fullscreen; clipboard-read; clipboard-write; autoplay"}
+                                  allowFullScreen={mode !== "view"}
+                                  className="w-full h-[72vh] border-0 bg-black"
+                                  style={mode === "view" ? { pointerEvents: "none" } : undefined} />
                                 {mode === "view" && (
                                   <>
-                                    <div className="absolute inset-0 z-10" style={{ cursor: "not-allowed" }}
-                                      onMouseDownCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                                      onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                                      onTouchStartCapture={(e) => { e.preventDefault(); e.stopPropagation(); }} />
                                     <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5">
                                       <span className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/30 px-2 py-1 text-[11px] text-nv-teal">
                                         <Eye size={12} /> View only
