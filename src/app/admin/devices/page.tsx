@@ -712,19 +712,37 @@ export default function DevicesPage() {
                             }>
                             {liveOpen ? (
                               <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
-                                {/* NOTE: the embed is the FULL cloud-phone console (device picker + controls +
-                                    screen), not a bare video — so we must NOT blanket-block input here or the
-                                    console's own fullscreen/disconnect and device navigation stop working.
-                                    True view-only is handled by the console's native "View only" mode (wired via
-                                    the #nexaview hash below), not by freezing the iframe. */}
-                                <iframe src={mode === "view" ? `${selDev.control_url}#nexaview` : selDev.control_url}
-                                  title="Live control"
+                                <iframe src={selDev.control_url} title="Live control"
                                   allow="fullscreen; clipboard-read; clipboard-write; autoplay" allowFullScreen
                                   className="w-full h-[72vh] border-0 bg-black" />
+                                {/* VIEW ONLY: a transparent catcher sits over the stream and swallows every
+                                    tap/swipe so nothing reaches the phone. It does NOT black the picture out —
+                                    you still see the live screen. Our own controls float ABOVE it (higher z) so
+                                    Take control / Fullscreen / Disconnect keep working, including in fullscreen. */}
                                 {mode === "view" && (
-                                  <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-nv-sm bg-nv-void/80 border border-nv-teal/30 px-2.5 py-1 text-[11.5px] text-nv-teal pointer-events-none">
-                                    <Eye size={13} /> View mode
-                                  </div>
+                                  <>
+                                    <div className="absolute inset-0 z-10" style={{ cursor: "not-allowed" }}
+                                      onMouseDownCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                      onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                      onTouchStartCapture={(e) => { e.preventDefault(); e.stopPropagation(); }} />
+                                    <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5">
+                                      <span className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/30 px-2 py-1 text-[11px] text-nv-teal">
+                                        <Eye size={12} /> View only
+                                      </span>
+                                      <button onClick={() => setMode("control")} title="Switch to full control"
+                                        className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-violet/30 px-2 py-1 text-[11px] text-nv-violet hover:bg-nv-violet/15">
+                                        <MonitorSmartphone size={12} /> Take control
+                                      </button>
+                                      <button onClick={() => liveRef.current?.requestFullscreen?.()} title="Fullscreen"
+                                        className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/25 px-2 py-1 text-[11px] text-nv-teal hover:bg-nv-teal/15">
+                                        <Maximize size={12} />
+                                      </button>
+                                      <button onClick={() => { if (document.fullscreenElement) document.exitFullscreen?.(); setLiveOpen(false); }} title="Disconnect"
+                                        className="rounded-nv-sm bg-nv-void/85 border border-nv-error/30 px-2 py-1 text-[11px] text-nv-error hover:bg-nv-error/15">
+                                        Disconnect
+                                      </button>
+                                    </div>
+                                  </>
                                 )}
                               </div>
                             ) : (
@@ -734,7 +752,7 @@ export default function DevicesPage() {
                                 <span className="text-[14px] font-medium">Open live {mode === "view" ? "view" : "control"}</span>
                                 <span className="text-[11.5px] text-nv-text-muted">
                                   {mode === "view"
-                                    ? "Watch the screen — use the console's 👁 View-only toggle to lock out touches"
+                                    ? "Watch the screen — taps are blocked; use Take control to interact"
                                     : "Direct peer-to-peer stream — wakes the device and starts the session on open"}
                                 </span>
                               </button>
