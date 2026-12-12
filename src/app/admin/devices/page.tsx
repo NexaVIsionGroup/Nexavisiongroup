@@ -7,7 +7,7 @@ import {
   Smartphone, Loader2, RefreshCw, Battery, Thermometer, Signal, ShieldCheck,
   Wifi, Server, MonitorSmartphone, Radio, Cpu, Clock, Power, Lock, Eye,
   Zap, Terminal, ChevronRight, AlertTriangle, CircleCheck, CircleX, Camera, KeyRound,
-  Maximize, ExternalLink, Users, ChevronUp, ChevronDown,
+  Maximize, Minimize, ExternalLink, Users, ChevronUp, ChevronDown,
   Satellite, MapPin, Navigation, History, Router, WifiOff, EyeOff, Globe,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -128,6 +128,7 @@ export default function DevicesPage() {
   const [mode, setMode] = useState<"view" | "control">("control");
   // View/Control chooser popover: which device + where to anchor it (viewport coords of the chip).
   const [pick, setPick] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [isFs, setIsFs] = useState(false); // is the live-control container currently fullscreen
   const [area, setAreaState] = useState<Area>("devices");
   const [tab, setTabState] = useState<WorkTab>("control");
   const [logOpen, setLogOpen] = useState(false);
@@ -179,6 +180,7 @@ export default function DevicesPage() {
   useEffect(() => {
     const onFs = () => {
       const fe = document.fullscreenElement;
+      setIsFs(!!fe);
       if (mode === "view" && fe && liveRef.current && fe !== liveRef.current) {
         try { document.exitFullscreen?.(); } catch {}
         try { liveRef.current.requestFullscreen?.(); } catch {}
@@ -696,77 +698,91 @@ export default function DevicesPage() {
                         <div className="lg:col-span-3">
                           <Panel title="Live Control" icon={MonitorSmartphone}
                             right={
-                              <div className="flex items-center gap-3 text-[12px]">
-                                {liveOpen && (
-                                  // flip input mode live without reselecting the device
-                                  <div className="inline-flex rounded-nv-sm border border-nv-teal/20 overflow-hidden">
-                                    <button onClick={() => setMode("view")} title="Watch only — no input reaches the phone"
-                                      className={cn("flex items-center gap-1 px-2 py-1", mode === "view" ? "bg-nv-teal/20 text-nv-teal" : "text-nv-text-muted hover:text-nv-text-primary")}>
-                                      <Eye size={12} /> View
+                              <a href={selDev.control_url} target="_blank" rel="noopener noreferrer"
+                                className="flex items-center gap-1 text-[12px] text-nv-text-muted hover:text-nv-teal">
+                                New tab <ExternalLink size={12} />
+                              </a>
+                            }>
+                            {liveOpen ? (
+                              <>
+                                {/* Prominent control bar — big labelled buttons so Full screen / View-only are
+                                    never hard to find. Hidden in fullscreen (the floating bar covers that). */}
+                                {!isFs && (
+                                  <div className="flex items-center gap-2 mb-2.5 flex-wrap">
+                                    <div className="inline-flex rounded-nv-md border border-nv-teal/25 overflow-hidden text-[13px]">
+                                      <button onClick={() => setMode("view")} title="Watch only — taps don't reach the phone"
+                                        className={cn("flex items-center gap-1.5 px-3 py-2", mode === "view" ? "bg-nv-teal/20 text-nv-teal" : "text-nv-text-muted hover:text-nv-text-primary")}>
+                                        <Eye size={15} /> View only
+                                      </button>
+                                      <button onClick={() => setMode("control")} title="Full control — taps reach the phone"
+                                        className={cn("flex items-center gap-1.5 px-3 py-2", mode === "control" ? "bg-nv-violet/20 text-nv-violet" : "text-nv-text-muted hover:text-nv-text-primary")}>
+                                        <MonitorSmartphone size={15} /> Control
+                                      </button>
+                                    </div>
+                                    <button onClick={() => liveRef.current?.requestFullscreen?.()}
+                                      className="flex items-center gap-1.5 px-3.5 py-2 rounded-nv-md bg-nv-teal/15 border border-nv-teal/40 text-nv-teal text-[13px] font-semibold hover:bg-nv-teal/25 transition-all">
+                                      <Maximize size={15} /> Full screen
                                     </button>
-                                    <button onClick={() => setMode("control")} title="Full control — taps and keys reach the phone"
-                                      className={cn("flex items-center gap-1 px-2 py-1", mode === "control" ? "bg-nv-violet/20 text-nv-violet" : "text-nv-text-muted hover:text-nv-text-primary")}>
-                                      <MonitorSmartphone size={12} /> Control
+                                    <button onClick={() => setLiveOpen(false)}
+                                      className="ml-auto flex items-center gap-1.5 px-3 py-2 rounded-nv-md border border-nv-error/30 text-nv-error text-[13px] hover:bg-nv-error/10 transition-all">
+                                      Disconnect
                                     </button>
                                   </div>
                                 )}
-                                {liveOpen && (
-                                  <button onClick={() => liveRef.current?.requestFullscreen?.()}
-                                    className="flex items-center gap-1 text-nv-teal hover:opacity-80">
-                                    <Maximize size={13} /> Fullscreen
-                                  </button>
-                                )}
-                                <a href={selDev.control_url} target="_blank" rel="noopener noreferrer"
-                                  className="flex items-center gap-1 text-nv-text-muted hover:text-nv-teal">
-                                  New tab <ExternalLink size={12} />
-                                </a>
-                                {liveOpen && (
-                                  <button onClick={() => setLiveOpen(false)} className="text-nv-text-muted hover:text-nv-error">Disconnect</button>
-                                )}
-                              </div>
-                            }>
-                            {liveOpen ? (
-                              <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
-                                {/* VIEW ONLY: the iframe is made non-interactive (pointer-events:none) so NO
-                                    tap/swipe reaches the phone — and unlike a transparent overlay this survives
-                                    fullscreen. We also strip the iframe's own fullscreen permission in view mode
-                                    so the console can't self-fullscreen its video above the block; the only
-                                    fullscreen path is our button (fullscreens this container, keeping the block).
-                                    The picture stays fully visible; our floating controls stay clickable. */}
-                                <iframe src={selDev.control_url} title="Live control"
-                                  allow="clipboard-read; clipboard-write; autoplay"
-                                  allowFullScreen={false}
-                                  className="w-full h-[72vh] border-0 bg-black"
-                                  style={mode === "view" ? { pointerEvents: "none" } : undefined} />
-                                {mode === "view" && (
-                                  <>
-                                    {/* Transparent catcher over the picture — second line of defence alongside the
-                                        iframe's pointer-events:none, and the layer that gets fullscreened by our
-                                        button (so taps are swallowed in fullscreen too). */}
+                                <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
+                                  {/* VIEW ONLY: iframe non-interactive (pointer-events:none, survives fullscreen) +
+                                      a catcher overlay; and the iframe's own fullscreen permission is stripped so the
+                                      console can't self-fullscreen above the block. Only our button fullscreens the
+                                      container, which keeps the block. The picture stays fully visible. */}
+                                  <iframe src={selDev.control_url} title="Live control"
+                                    allow="clipboard-read; clipboard-write; autoplay"
+                                    allowFullScreen={false}
+                                    className="w-full h-[72vh] border-0 bg-black"
+                                    style={mode === "view" ? { pointerEvents: "none" } : undefined} />
+                                  {mode === "view" && (
                                     <div className="absolute inset-0 z-10" style={{ cursor: "not-allowed" }}
                                       onMouseDownCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
                                       onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
                                       onTouchStartCapture={(e) => { e.preventDefault(); e.stopPropagation(); }} />
+                                  )}
+                                  {/* Floating controls — always present in fullscreen (so you can exit / toggle)
+                                      and in view mode; big and labelled. */}
+                                  {(mode === "view" || isFs) && (
                                     <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5">
-                                      <span className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/30 px-2 py-1 text-[11px] text-nv-teal">
-                                        <Eye size={12} /> View only
+                                      <span className={cn("flex items-center gap-1 rounded-nv-sm border px-2 py-1 text-[12px]",
+                                        mode === "view" ? "bg-nv-void/85 border-nv-teal/30 text-nv-teal" : "bg-nv-void/85 border-nv-violet/30 text-nv-violet")}>
+                                        {mode === "view" ? <><Eye size={13} /> View only</> : <><MonitorSmartphone size={13} /> Control</>}
                                       </span>
-                                      <button onClick={() => setMode("control")} title="Switch to full control"
-                                        className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-violet/30 px-2 py-1 text-[11px] text-nv-violet hover:bg-nv-violet/15">
-                                        <MonitorSmartphone size={12} /> Take control
-                                      </button>
-                                      <button onClick={() => liveRef.current?.requestFullscreen?.()} title="Fullscreen"
-                                        className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/25 px-2 py-1 text-[11px] text-nv-teal hover:bg-nv-teal/15">
-                                        <Maximize size={12} />
-                                      </button>
-                                      <button onClick={() => { if (document.fullscreenElement) document.exitFullscreen?.(); setLiveOpen(false); }} title="Disconnect"
-                                        className="rounded-nv-sm bg-nv-void/85 border border-nv-error/30 px-2 py-1 text-[11px] text-nv-error hover:bg-nv-error/15">
+                                      {mode === "view" ? (
+                                        <button onClick={() => setMode("control")}
+                                          className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-violet/40 px-2.5 py-1 text-[12px] text-nv-violet hover:bg-nv-violet/15">
+                                          <MonitorSmartphone size={13} /> Take control
+                                        </button>
+                                      ) : (
+                                        <button onClick={() => setMode("view")}
+                                          className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/40 px-2.5 py-1 text-[12px] text-nv-teal hover:bg-nv-teal/15">
+                                          <Eye size={13} /> View only
+                                        </button>
+                                      )}
+                                      {isFs ? (
+                                        <button onClick={() => { try { document.exitFullscreen?.(); } catch {} }}
+                                          className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/30 px-2.5 py-1 text-[12px] text-nv-teal hover:bg-nv-teal/15">
+                                          <Minimize size={13} /> Exit
+                                        </button>
+                                      ) : (
+                                        <button onClick={() => liveRef.current?.requestFullscreen?.()}
+                                          className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/30 px-2.5 py-1 text-[12px] text-nv-teal hover:bg-nv-teal/15">
+                                          <Maximize size={13} /> Full screen
+                                        </button>
+                                      )}
+                                      <button onClick={() => { if (document.fullscreenElement) { try { document.exitFullscreen?.(); } catch {} } setLiveOpen(false); }}
+                                        className="rounded-nv-sm bg-nv-void/85 border border-nv-error/30 px-2.5 py-1 text-[12px] text-nv-error hover:bg-nv-error/15">
                                         Disconnect
                                       </button>
                                     </div>
-                                  </>
-                                )}
-                              </div>
+                                  )}
+                                </div>
+                              </>
                             ) : (
                               <button onClick={openLive} disabled={!online}
                                 className="w-full flex flex-col items-center gap-2 py-12 rounded-nv-md nv-glass border border-nv-teal/15 text-nv-text-secondary hover:border-nv-teal/45 hover:text-nv-text-primary transition-all disabled:opacity-40">
