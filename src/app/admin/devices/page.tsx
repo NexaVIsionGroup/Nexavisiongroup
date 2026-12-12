@@ -712,15 +712,18 @@ export default function DevicesPage() {
                             }>
                             {liveOpen ? (
                               <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
-                                {/* View mode: pointer-events:none means no tap/swipe reaches the iframe, and since
-                                    the stream can't be click-focused, keystrokes don't reach it either. */}
-                                <iframe src={selDev.control_url} title="Live control"
+                                {/* NOTE: the embed is the FULL cloud-phone console (device picker + controls +
+                                    screen), not a bare video — so we must NOT blanket-block input here or the
+                                    console's own fullscreen/disconnect and device navigation stop working.
+                                    True view-only is handled by the console's native "View only" mode (wired via
+                                    the #nexaview hash below), not by freezing the iframe. */}
+                                <iframe src={mode === "view" ? `${selDev.control_url}#nexaview` : selDev.control_url}
+                                  title="Live control"
                                   allow="fullscreen; clipboard-read; clipboard-write; autoplay" allowFullScreen
-                                  className="w-full h-[72vh] border-0 bg-black"
-                                  style={mode === "view" ? { pointerEvents: "none" } : undefined} />
+                                  className="w-full h-[72vh] border-0 bg-black" />
                                 {mode === "view" && (
                                   <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-nv-sm bg-nv-void/80 border border-nv-teal/30 px-2.5 py-1 text-[11.5px] text-nv-teal pointer-events-none">
-                                    <Eye size={13} /> View only — input disabled
+                                    <Eye size={13} /> View mode
                                   </div>
                                 )}
                               </div>
@@ -731,7 +734,7 @@ export default function DevicesPage() {
                                 <span className="text-[14px] font-medium">Open live {mode === "view" ? "view" : "control"}</span>
                                 <span className="text-[11.5px] text-nv-text-muted">
                                   {mode === "view"
-                                    ? "Watch-only stream — wakes the device; taps and keys are blocked"
+                                    ? "Watch the screen — use the console's 👁 View-only toggle to lock out touches"
                                     : "Direct peer-to-peer stream — wakes the device and starts the session on open"}
                                 </span>
                               </button>
