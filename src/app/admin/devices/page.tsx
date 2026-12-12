@@ -729,15 +729,16 @@ export default function DevicesPage() {
                                     </button>
                                   </div>
                                 )}
-                                <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
+                                <div ref={liveRef} className={cn("relative bg-black", isFs ? "w-screen h-screen" : "rounded-nv-md overflow-hidden border border-nv-teal/20")}>
                                   {/* VIEW ONLY: iframe non-interactive (pointer-events:none, survives fullscreen) +
                                       a catcher overlay; and the iframe's own fullscreen permission is stripped so the
                                       console can't self-fullscreen above the block. Only our button fullscreens the
-                                      container, which keeps the block. The picture stays fully visible. */}
+                                      container, which keeps the block. In fullscreen the iframe FILLS the screen
+                                      (h-screen) so it's true fullscreen, not a letterboxed window. */}
                                   <iframe src={selDev.control_url} title="Live control"
                                     allow="clipboard-read; clipboard-write; autoplay"
                                     allowFullScreen={false}
-                                    className="w-full h-[72vh] border-0 bg-black"
+                                    className={cn("w-full border-0 bg-black", isFs ? "h-screen" : "h-[72vh]")}
                                     style={mode === "view" ? { pointerEvents: "none" } : undefined} />
                                   {mode === "view" && (
                                     <div className="absolute inset-0 z-10" style={{ cursor: "not-allowed" }}
