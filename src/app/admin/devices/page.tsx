@@ -173,6 +173,21 @@ export default function DevicesPage() {
   const logRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLDivElement>(null);
 
+  // Guard: in View mode, if anything other than our container enters fullscreen (e.g. the console
+  // self-fullscreening its video into the browser top layer, which would render ABOVE our block),
+  // bounce it into our container's fullscreen instead so the view-only block still covers it.
+  useEffect(() => {
+    const onFs = () => {
+      const fe = document.fullscreenElement;
+      if (mode === "view" && fe && liveRef.current && fe !== liveRef.current) {
+        try { document.exitFullscreen?.(); } catch {}
+        try { liveRef.current.requestFullscreen?.(); } catch {}
+      }
+    };
+    document.addEventListener("fullscreenchange", onFs);
+    return () => document.removeEventListener("fullscreenchange", onFs);
+  }, [mode]);
+
   // initial: load device registry + command catalog
   useEffect(() => {
     (async () => {
@@ -719,12 +734,19 @@ export default function DevicesPage() {
                                     fullscreen path is our button (fullscreens this container, keeping the block).
                                     The picture stays fully visible; our floating controls stay clickable. */}
                                 <iframe src={selDev.control_url} title="Live control"
-                                  allow={mode === "view" ? "autoplay" : "fullscreen; clipboard-read; clipboard-write; autoplay"}
-                                  allowFullScreen={mode !== "view"}
+                                  allow="clipboard-read; clipboard-write; autoplay"
+                                  allowFullScreen={false}
                                   className="w-full h-[72vh] border-0 bg-black"
                                   style={mode === "view" ? { pointerEvents: "none" } : undefined} />
                                 {mode === "view" && (
                                   <>
+                                    {/* Transparent catcher over the picture — second line of defence alongside the
+                                        iframe's pointer-events:none, and the layer that gets fullscreened by our
+                                        button (so taps are swallowed in fullscreen too). */}
+                                    <div className="absolute inset-0 z-10" style={{ cursor: "not-allowed" }}
+                                      onMouseDownCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                      onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                      onTouchStartCapture={(e) => { e.preventDefault(); e.stopPropagation(); }} />
                                     <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5">
                                       <span className="flex items-center gap-1 rounded-nv-sm bg-nv-void/85 border border-nv-teal/30 px-2 py-1 text-[11px] text-nv-teal">
                                         <Eye size={12} /> View only
