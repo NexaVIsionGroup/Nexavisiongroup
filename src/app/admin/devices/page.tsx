@@ -129,6 +129,22 @@ export default function DevicesPage() {
   // View/Control chooser popover: which device + where to anchor it (viewport coords of the chip).
   const [pick, setPick] = useState<{ id: string; x: number; y: number } | null>(null);
   const [isFs, setIsFs] = useState(false); // is the live-control container currently fullscreen
+  const [ctrlShow, setCtrlShow] = useState(true); // floating controls visible (auto-hide after idle)
+  const ctrlTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Reveal the floating controls and restart the idle-hide countdown. Call on any pointer activity.
+  const pokeControls = () => {
+    setCtrlShow(true);
+    if (ctrlTimer.current) clearTimeout(ctrlTimer.current);
+    ctrlTimer.current = setTimeout(() => setCtrlShow(false), 2800);
+  };
+  useEffect(() => () => { if (ctrlTimer.current) clearTimeout(ctrlTimer.current); }, []);
+  // Flash the controls into view for a moment whenever the live view opens or the mode/fullscreen changes.
+  useEffect(() => {
+    if (!liveOpen) return;
+    setCtrlShow(true);
+    const t = setTimeout(() => setCtrlShow(false), 2800);
+    return () => clearTimeout(t);
+  }, [liveOpen, mode, isFs]);
   const [area, setAreaState] = useState<Area>("devices");
   const [tab, setTabState] = useState<WorkTab>("control");
   const [logOpen, setLogOpen] = useState(false);
@@ -729,7 +745,8 @@ export default function DevicesPage() {
                                     </button>
                                   </div>
                                 )}
-                                <div ref={liveRef} className={cn("relative bg-black", isFs ? "w-screen h-screen" : "rounded-nv-md overflow-hidden border border-nv-teal/20")}>
+                                <div ref={liveRef} onMouseMove={pokeControls} onTouchStart={pokeControls}
+                                  className={cn("relative bg-black", isFs ? "w-screen h-screen" : "rounded-nv-md overflow-hidden border border-nv-teal/20")}>
                                   {/* VIEW ONLY: iframe non-interactive (pointer-events:none, survives fullscreen) +
                                       a catcher overlay; and the iframe's own fullscreen permission is stripped so the
                                       console can't self-fullscreen above the block. Only our button fullscreens the
@@ -742,14 +759,25 @@ export default function DevicesPage() {
                                     style={mode === "view" ? { pointerEvents: "none" } : undefined} />
                                   {mode === "view" && (
                                     <div className="absolute inset-0 z-10" style={{ cursor: "not-allowed" }}
-                                      onMouseDownCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                                      onMouseMove={pokeControls}
+                                      onMouseDownCapture={(e) => { e.preventDefault(); e.stopPropagation(); pokeControls(); }}
                                       onClickCapture={(e) => { e.preventDefault(); e.stopPropagation(); }}
-                                      onTouchStartCapture={(e) => { e.preventDefault(); e.stopPropagation(); }} />
+                                      onTouchStartCapture={(e) => { e.preventDefault(); e.stopPropagation(); pokeControls(); }} />
+                                  )}
+                                  {/* Small reveal handle — visible only once the controls have auto-hidden, so you
+                                      know where to tap to bring them back. */}
+                                  {(mode === "view" || isFs) && !ctrlShow && (
+                                    <button onClick={pokeControls} onMouseEnter={pokeControls} title="Show controls" aria-label="Show controls"
+                                      className="absolute top-2 right-2 z-30 rounded-full bg-nv-void/55 border border-nv-teal/25 p-1.5 text-nv-teal/80 hover:bg-nv-void/85 transition-colors">
+                                      <ChevronDown size={14} />
+                                    </button>
                                   )}
                                   {/* Floating controls — always present in fullscreen (so you can exit / toggle)
-                                      and in view mode; big and labelled. */}
+                                      and in view mode; big and labelled; auto-hide after a few idle seconds. */}
                                   {(mode === "view" || isFs) && (
-                                    <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5">
+                                    <div onMouseEnter={pokeControls}
+                                      className={cn("absolute top-2 right-2 z-20 flex items-center gap-1.5 transition-opacity duration-300",
+                                        ctrlShow ? "opacity-100" : "opacity-0 pointer-events-none")}>
                                       <span className={cn("flex items-center gap-1 rounded-nv-sm border px-2 py-1 text-[12px]",
                                         mode === "view" ? "bg-nv-void/85 border-nv-teal/30 text-nv-teal" : "bg-nv-void/85 border-nv-violet/30 text-nv-violet")}>
                                         {mode === "view" ? <><Eye size={13} /> View only</> : <><MonitorSmartphone size={13} /> Control</>}
