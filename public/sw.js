@@ -1,4 +1,4 @@
-const CACHE_NAME = "nexa-admin-v8";
+const CACHE_NAME = "nexa-admin-v9";
 const STATIC = "nexa-static-v1";
 // Scope /admin/ (registered by PWARegister). Speed strategy:
 //   /_next/static, icons, fonts → cache-first (file names are content-hashed: they never change)

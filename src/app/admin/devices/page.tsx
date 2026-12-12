@@ -161,19 +161,14 @@ export default function DevicesPage() {
   }, []);
   const setArea = (a: Area) => { setAreaState(a); try { localStorage.setItem("pcc.area", a); } catch {} };
   const setTab = (t: WorkTab) => { setTabState(t); try { localStorage.setItem("pcc.tab", t); } catch {} };
-  // Dismiss the View/Control popover on Escape, scroll, or resize (an outside-click backdrop handles clicks).
+  // Dismiss the View/Control popover on Escape (an outside-click backdrop handles clicks). Do NOT
+  // close on scroll: the device row is horizontally scrollable and a tap on a chip can emit a scroll
+  // event, which would close the popover the instant it opens.
   useEffect(() => {
     if (!pick) return;
-    const close = () => setPick(null);
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPick(null); };
-    window.addEventListener("resize", close);
-    window.addEventListener("scroll", close, true);
     window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("resize", close);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => window.removeEventListener("keydown", onKey);
   }, [pick]);
   const logRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLDivElement>(null);
