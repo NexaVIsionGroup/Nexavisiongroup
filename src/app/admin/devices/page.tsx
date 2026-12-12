@@ -123,6 +123,11 @@ export default function DevicesPage() {
   const [shellHist, setShellHist] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);   // -1 = editing a fresh line
   const [liveOpen, setLiveOpen] = useState(false);
+  // Live Control input mode. "view" = watch-only (the stream iframe gets pointer-events:none so no
+  // tap/swipe/key reaches the phone); "control" = full input. Chosen from the popover on device tap.
+  const [mode, setMode] = useState<"view" | "control">("control");
+  // View/Control chooser popover: which device + where to anchor it (viewport coords of the chip).
+  const [pick, setPick] = useState<{ id: string; x: number; y: number } | null>(null);
   const [area, setAreaState] = useState<Area>("devices");
   const [tab, setTabState] = useState<WorkTab>("control");
   const [logOpen, setLogOpen] = useState(false);
@@ -156,6 +161,20 @@ export default function DevicesPage() {
   }, []);
   const setArea = (a: Area) => { setAreaState(a); try { localStorage.setItem("pcc.area", a); } catch {} };
   const setTab = (t: WorkTab) => { setTabState(t); try { localStorage.setItem("pcc.tab", t); } catch {} };
+  // Dismiss the View/Control popover on Escape, scroll, or resize (an outside-click backdrop handles clicks).
+  useEffect(() => {
+    if (!pick) return;
+    const close = () => setPick(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPick(null); };
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pick]);
   const logRef = useRef<HTMLDivElement>(null);
   const liveRef = useRef<HTMLDivElement>(null);
 
@@ -517,7 +536,18 @@ export default function DevicesPage() {
                 </div>
               ) : (
                 devices.map((d) => (
-                  <button key={d.id} onClick={() => setSel(d.id)}
+                  <button key={d.id}
+                    onClick={(e) => {
+                      setSel(d.id);
+                      // A device with a live stream gets the View/Control chooser anchored to its chip;
+                      // the rack (no control_url) just selects.
+                      if (d.control_url) {
+                        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        setPick({ id: d.id, x: r.left, y: r.bottom });
+                      } else {
+                        setPick(null);
+                      }
+                    }}
                     className={cn("shrink-0 flex items-center gap-2.5 rounded-nv-lg px-3.5 py-2 border transition-all",
                       sel === d.id
                         ? "nv-glass-elevated border-nv-teal/50 text-nv-text-primary shadow-nv-glow-sm"
@@ -532,6 +562,34 @@ export default function DevicesPage() {
                 ))
               )}
             </div>
+
+            {/* View / Control chooser — pops under the tapped device chip. "View" opens the live
+                stream watch-only; "Control" opens it with full input. Fixed-positioned so the
+                horizontally-scrolling device row never clips it. */}
+            {pick && (() => {
+              const pd = devices.find((d) => d.id === pick.id);
+              if (!pd) return null;
+              const openAs = (m: "view" | "control") => { setMode(m); setTab("control"); setPick(null); openLive(); };
+              return (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setPick(null)} />
+                  <div className="fixed z-50 nv-glass-elevated border border-nv-teal/30 rounded-nv-lg shadow-nv-glow-sm p-1.5 flex flex-col gap-1 min-w-[172px]"
+                    style={{ left: Math.max(8, Math.min(pick.x, (typeof window !== "undefined" ? window.innerWidth : 1200) - 188)), top: pick.y + 6 }}>
+                    <div className="px-2.5 pt-1 pb-1 text-[11px] text-nv-text-muted">Open {pd.name}</div>
+                    <button onClick={() => openAs("view")}
+                      className="flex items-center gap-2.5 rounded-nv-md px-2.5 py-2 text-[13px] text-nv-text-secondary hover:bg-nv-teal/10 hover:text-nv-text-primary transition-all">
+                      <Eye size={15} className="text-nv-teal shrink-0" />
+                      <span>View <span className="text-nv-text-muted text-[11px]">· watch only</span></span>
+                    </button>
+                    <button onClick={() => openAs("control")}
+                      className="flex items-center gap-2.5 rounded-nv-md px-2.5 py-2 text-[13px] text-nv-text-secondary hover:bg-nv-violet/10 hover:text-nv-text-primary transition-all">
+                      <MonitorSmartphone size={15} className="text-nv-violet shrink-0" />
+                      <span>Control <span className="text-nv-text-muted text-[11px]">· full input</span></span>
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
 
             {sel && (
               <>
@@ -630,6 +688,19 @@ export default function DevicesPage() {
                             right={
                               <div className="flex items-center gap-3 text-[12px]">
                                 {liveOpen && (
+                                  // flip input mode live without reselecting the device
+                                  <div className="inline-flex rounded-nv-sm border border-nv-teal/20 overflow-hidden">
+                                    <button onClick={() => setMode("view")} title="Watch only — no input reaches the phone"
+                                      className={cn("flex items-center gap-1 px-2 py-1", mode === "view" ? "bg-nv-teal/20 text-nv-teal" : "text-nv-text-muted hover:text-nv-text-primary")}>
+                                      <Eye size={12} /> View
+                                    </button>
+                                    <button onClick={() => setMode("control")} title="Full control — taps and keys reach the phone"
+                                      className={cn("flex items-center gap-1 px-2 py-1", mode === "control" ? "bg-nv-violet/20 text-nv-violet" : "text-nv-text-muted hover:text-nv-text-primary")}>
+                                      <MonitorSmartphone size={12} /> Control
+                                    </button>
+                                  </div>
+                                )}
+                                {liveOpen && (
                                   <button onClick={() => liveRef.current?.requestFullscreen?.()}
                                     className="flex items-center gap-1 text-nv-teal hover:opacity-80">
                                     <Maximize size={13} /> Fullscreen
@@ -645,18 +716,28 @@ export default function DevicesPage() {
                               </div>
                             }>
                             {liveOpen ? (
-                              <div ref={liveRef} className="rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
+                              <div ref={liveRef} className="relative rounded-nv-md overflow-hidden bg-black border border-nv-teal/20">
+                                {/* View mode: pointer-events:none means no tap/swipe reaches the iframe, and since
+                                    the stream can't be click-focused, keystrokes don't reach it either. */}
                                 <iframe src={selDev.control_url} title="Live control"
                                   allow="fullscreen; clipboard-read; clipboard-write; autoplay" allowFullScreen
-                                  className="w-full h-[72vh] border-0 bg-black" />
+                                  className="w-full h-[72vh] border-0 bg-black"
+                                  style={mode === "view" ? { pointerEvents: "none" } : undefined} />
+                                {mode === "view" && (
+                                  <div className="absolute top-2 left-2 flex items-center gap-1.5 rounded-nv-sm bg-nv-void/80 border border-nv-teal/30 px-2.5 py-1 text-[11.5px] text-nv-teal pointer-events-none">
+                                    <Eye size={13} /> View only — input disabled
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <button onClick={openLive} disabled={!online}
                                 className="w-full flex flex-col items-center gap-2 py-12 rounded-nv-md nv-glass border border-nv-teal/15 text-nv-text-secondary hover:border-nv-teal/45 hover:text-nv-text-primary transition-all disabled:opacity-40">
-                                <MonitorSmartphone size={26} className="text-nv-teal" />
-                                <span className="text-[14px] font-medium">Open live control</span>
+                                {mode === "view" ? <Eye size={26} className="text-nv-teal" /> : <MonitorSmartphone size={26} className="text-nv-teal" />}
+                                <span className="text-[14px] font-medium">Open live {mode === "view" ? "view" : "control"}</span>
                                 <span className="text-[11.5px] text-nv-text-muted">
-                                  Direct peer-to-peer stream — wakes the device and starts the session on open
+                                  {mode === "view"
+                                    ? "Watch-only stream — wakes the device; taps and keys are blocked"
+                                    : "Direct peer-to-peer stream — wakes the device and starts the session on open"}
                                 </span>
                               </button>
                             )}
