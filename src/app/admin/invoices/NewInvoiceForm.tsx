@@ -31,7 +31,9 @@ export default function NewInvoiceForm({
   const [newCust, setNewCust] = useState({ name: "", phone: "", email: "", company: "" });
   const [rows, setRows] = useState<Row[]>([blankRow()]);
   const [taxRate, setTaxRate] = useState("0");
-  const [surcharge, setSurcharge] = useState(true);
+  // Card surcharge: 4% (default), 5.95%, or none.
+  const [surchargeRate, setSurchargeRate] = useState<0 | 4 | 5.95>(4);
+  const surcharge = surchargeRate > 0;
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [noEmail, setNoEmail] = useState(false);
@@ -49,9 +51,9 @@ export default function NewInvoiceForm({
     return list.slice(0, 8);
   }, [custSearch, customers]);
 
-  // Same math as JHPS: 4% surcharge on the subtotal, tax on subtotal + surcharge
+  // Same math as JHPS: surcharge (4% or 5.95%) on the subtotal, tax on subtotal + surcharge
   const subtotal = rows.reduce((s, r) => s + cents(r.unit_price) * Math.max(1, Math.round(Number(r.quantity) || 1)), 0);
-  const surchargeAmt = surcharge ? Math.round(subtotal * 0.04) : 0;
+  const surchargeAmt = surcharge ? Math.round((subtotal * surchargeRate) / 100) : 0;
   const tax = Math.round((subtotal + surchargeAmt) * ((parseFloat(taxRate) || 0) / 100));
   const total = subtotal + surchargeAmt + tax;
 
@@ -81,6 +83,7 @@ export default function NewInvoiceForm({
           items,
           tax_rate: parseFloat(taxRate) || 0,
           surcharge,
+          surcharge_rate: surchargeRate || undefined,
           due_date: dueDate || null,
           notes,
           no_email: noEmail,
@@ -251,8 +254,11 @@ export default function NewInvoiceForm({
                 <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={input} />
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Toggle on={surcharge} onClick={() => setSurcharge(!surcharge)} label={surcharge ? "4% card surcharge: ON" : "4% card surcharge: OFF"} />
+            <div className="grid grid-cols-2 gap-3">
+              <Toggle on={surchargeRate === 4} onClick={() => setSurchargeRate(surchargeRate === 4 ? 0 : 4)} label={surchargeRate === 4 ? "4% card surcharge: ON" : "4% card surcharge: OFF"} />
+              <Toggle on={surchargeRate === 5.95} onClick={() => setSurchargeRate(surchargeRate === 5.95 ? 0 : 5.95)} label={surchargeRate === 5.95 ? "5.95% card surcharge: ON" : "5.95% card surcharge: OFF"} />
+            </div>
+            <div className="grid grid-cols-1 gap-3">
               <Toggle on={noEmail} warn onClick={() => setNoEmail(!noEmail)} label={noEmail ? "No emails: text the link only" : "Emails ON (invoice + receipt)"} />
             </div>
             <div>
@@ -263,7 +269,7 @@ export default function NewInvoiceForm({
             {/* Totals */}
             <div className="rounded-nv-md border border-white/10 p-3 text-sm space-y-1">
               <Line l="Subtotal" v={usd(subtotal / 100)} />
-              {surchargeAmt > 0 && <Line l="Card surcharge (4%)" v={usd(surchargeAmt / 100)} />}
+              {surchargeAmt > 0 && <Line l={`Card surcharge (${surchargeRate}%)`} v={usd(surchargeAmt / 100)} />}
               {tax > 0 && <Line l={`Tax (${parseFloat(taxRate) || 0}%)`} v={usd(tax / 100)} />}
               <Line l="Total" v={usd(total / 100)} strong />
             </div>
