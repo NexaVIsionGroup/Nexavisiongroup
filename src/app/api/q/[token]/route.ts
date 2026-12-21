@@ -12,6 +12,24 @@ export const dynamic = "force-dynamic";
 
 type Ctx = { params: { token: string } };
 
+// Document pages (/d/[slug]/view) run in a sandboxed iframe with an opaque
+// ("null") origin, so a questionnaire built into a document calls this API
+// cross-origin. The token is still the only credential; no cookies are used.
+const CORS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, PATCH, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type",
+  "Access-Control-Max-Age": "86400",
+};
+
+function json(body: any, init: { status?: number; headers?: Record<string, string> } = {}) {
+  return NextResponse.json(body, { status: init.status, headers: { ...CORS, ...(init.headers || {}) } });
+}
+
+export async function OPTIONS() {
+  return new NextResponse(null, { status: 204, headers: CORS });
+}
+
 const PUBLIC_FIELDS =
   "id, token, template, title, client_name, status, answers, extra_questions, current_section, expires_at, submitted_at";
 
@@ -34,7 +52,7 @@ function closed(row: any) {
 export async function GET(_req: NextRequest, { params }: Ctx) {
   const { supabase, row } = await load(params.token);
   const why = closed(row);
-  if (why) return NextResponse.json({ error: why }, { status: 404 });
+  if (why) return json({ error: why }, { status: 404 });
 
   await supabase
     .from("client_questionnaires")
@@ -44,17 +62,17 @@ export async function GET(_req: NextRequest, { params }: Ctx) {
   // client_name is an internal label, keep it out of the public response
   const { open_count, id, client_name, ...pub } = row;
   pub.answers = stripSecrets(pub.answers || {});
-  return NextResponse.json(pub, { headers: { "Cache-Control": "no-store" } });
+  return json(pub, { headers: { "Cache-Control": "no-store" } });
 }
 
 // Autosave. Body: { answers?: object (merged by key), current_section?: number }
 export async function PATCH(req: NextRequest, { params }: Ctx) {
   const body = await req.json().catch(() => null);
-  if (!body || typeof body !== "object") return NextResponse.json({ error: "Bad request" }, { status: 400 });
+  if (!body || typeof body !== "object") return json({ error: "Bad request" }, { status: 400 });
 
   const { supabase, row } = await load(params.token);
   const why = closed(row);
-  if (why) return NextResponse.json({ error: why }, { status: 404 });
+  if (why) return json({ error: why }, { status: 404 });
 
   const updates: Record<string, any> = {
     updated_at: new Date().toISOString(),
@@ -64,28 +82,28 @@ export async function PATCH(req: NextRequest, { params }: Ctx) {
 
   if (body.answers && typeof body.answers === "object" && !Array.isArray(body.answers)) {
     const size = JSON.stringify(body.answers).length;
-    if (size > 400_000) return NextResponse.json({ error: "Too much data" }, { status: 413 });
+    if (size > 400_000) return json({ error: "Too much data" }, { status: 413 });
     // merge so two open tabs don't wipe each other's sections
     let sealed: Record<string, any>;
     try {
       sealed = sealPatch(body.answers, row.answers || {});
     } catch {
-      return NextResponse.json({ error: "Could not save securely" }, { status: 500 });
+      return json({ error: "Could not save securely" }, { status: 500 });
     }
     updates.answers = { ...(row.answers || {}), ...sealed };
   }
   if (Number.isInteger(body.current_section)) updates.current_section = body.current_section;
 
   const { error } = await supabase.from("client_questionnaires").update(updates).eq("id", row.id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ ok: true, saved_at: updates.last_saved_at });
+  if (error) return json({ error: error.message }, { status: 500 });
+  return json({ ok: true, saved_at: updates.last_saved_at });
 }
 
 // "Send it in". They can keep editing afterwards; each send notifies admin.
 export async function POST(_req: NextRequest, { params }: Ctx) {
   const { supabase, row } = await load(params.token);
   const why = closed(row);
-  if (why) return NextResponse.json({ error: why }, { status: 404 });
+  if (why) return json({ error: why }, { status: 404 });
 
   const now = new Date().toISOString();
   const first = !row.submitted_at;
@@ -110,5 +128,5 @@ export async function POST(_req: NextRequest, { params }: Ctx) {
     details: { title: row.title },
   });
 
-  return NextResponse.json({ ok: true, submitted_at: now });
+  return json({ ok: true, submitted_at: now });
 }
