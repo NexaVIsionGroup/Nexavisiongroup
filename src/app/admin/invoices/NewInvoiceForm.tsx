@@ -31,9 +31,9 @@ export default function NewInvoiceForm({
   const [newCust, setNewCust] = useState({ name: "", phone: "", email: "", company: "" });
   const [rows, setRows] = useState<Row[]>([blankRow()]);
   const [taxRate, setTaxRate] = useState("0");
-  // Card surcharge: 4% (default), 5.95%, or none.
-  const [surchargeRate, setSurchargeRate] = useState<0 | 4 | 5.95>(4);
-  const surcharge = surchargeRate > 0;
+  // Card surcharge: 4% (default), "net" (cover fees: you keep the subtotal), or none.
+  const [surchargeRate, setSurchargeRate] = useState<0 | 4 | "net">(4);
+  const surcharge = surchargeRate !== 0;
   const [dueDate, setDueDate] = useState("");
   const [notes, setNotes] = useState("");
   const [noEmail, setNoEmail] = useState(false);
@@ -51,9 +51,9 @@ export default function NewInvoiceForm({
     return list.slice(0, 8);
   }, [custSearch, customers]);
 
-  // Same math as JHPS: surcharge (4% or 5.95%) on the subtotal, tax on subtotal + surcharge
+  // Same math as JHPS: surcharge (4%, or cover fees) on the subtotal, tax on subtotal + surcharge
   const subtotal = rows.reduce((s, r) => s + cents(r.unit_price) * Math.max(1, Math.round(Number(r.quantity) || 1)), 0);
-  const surchargeAmt = surcharge ? Math.round((subtotal * surchargeRate) / 100) : 0;
+  const surchargeAmt = !surcharge ? 0 : surchargeRate === "net" ? coverFeesCents(subtotal) : Math.round((subtotal * surchargeRate) / 100);
   const tax = Math.round((subtotal + surchargeAmt) * ((parseFloat(taxRate) || 0) / 100));
   const total = subtotal + surchargeAmt + tax;
 
@@ -83,7 +83,8 @@ export default function NewInvoiceForm({
           items,
           tax_rate: parseFloat(taxRate) || 0,
           surcharge,
-          surcharge_rate: surchargeRate || undefined,
+          surcharge_rate: surchargeRate === 4 ? 4 : undefined,
+          surcharge_net: surchargeRate === "net" || undefined,
           due_date: dueDate || null,
           notes,
           no_email: noEmail,
@@ -256,7 +257,7 @@ export default function NewInvoiceForm({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Toggle on={surchargeRate === 4} onClick={() => setSurchargeRate(surchargeRate === 4 ? 0 : 4)} label={surchargeRate === 4 ? "4% card surcharge: ON" : "4% card surcharge: OFF"} />
-              <Toggle on={surchargeRate === 5.95} onClick={() => setSurchargeRate(surchargeRate === 5.95 ? 0 : 5.95)} label={surchargeRate === 5.95 ? "5.95% card surcharge: ON" : "5.95% card surcharge: OFF"} />
+              <Toggle on={surchargeRate === "net"} onClick={() => setSurchargeRate(surchargeRate === "net" ? 0 : "net")} label={surchargeRate === "net" ? `Cover fees: ON (you keep ${usd(subtotal / 100)})` : "Cover fees (Square + instant): OFF"} />
             </div>
             <div className="grid grid-cols-1 gap-3">
               <Toggle on={noEmail} warn onClick={() => setNoEmail(!noEmail)} label={noEmail ? "No emails: text the link only" : "Emails ON (invoice + receipt)"} />
@@ -269,7 +270,7 @@ export default function NewInvoiceForm({
             {/* Totals */}
             <div className="rounded-nv-md border border-white/10 p-3 text-sm space-y-1">
               <Line l="Subtotal" v={usd(subtotal / 100)} />
-              {surchargeAmt > 0 && <Line l={`Card surcharge (${surchargeRate}%)`} v={usd(surchargeAmt / 100)} />}
+              {surchargeAmt > 0 && <Line l={surchargeRate === "net" ? "Card fee (covers Square + instant transfer)" : `Card surcharge (${surchargeRate}%)`} v={usd(surchargeAmt / 100)} />}
               {tax > 0 && <Line l={`Tax (${parseFloat(taxRate) || 0}%)`} v={usd(tax / 100)} />}
               <Line l="Total" v={usd(total / 100)} strong />
             </div>
@@ -330,4 +331,12 @@ function Line({ l, v, strong }: { l: string; v: string; strong?: boolean }) {
       <span className="font-mono">{v}</span>
     </div>
   );
+}
+
+/** Same as JHPS nexa-invoices: Square keyed fee 2.9% + 30c, instant transfer 1.75%.
+ *  Surcharge so the owner keeps the subtotal after both. */
+function coverFeesCents(subtotalCents: number): number {
+  if (subtotalCents <= 0) return 0;
+  const total = Math.ceil((subtotalCents / (1 - 0.0175) + 30) / (1 - 0.029));
+  return Math.max(0, total - subtotalCents);
 }
