@@ -20,7 +20,16 @@ async function me() {
 export async function GET() {
   const u = await me();
   if (!u) return NextResponse.json({ ok: false }, { status: 401 });
-  return NextResponse.json(await pcc(`/${u.phone_id}/hotspot`));
+  const st = (await pcc(`/${u.phone_id}/hotspot`)) as Record<string, unknown>;
+  // Front-screen device-count mask. It paints a fixed number on the phone's own (broken)
+  // screen; the owner asked the /vm panel to honour the same switch. Apply it here at the
+  // boundary so the real count AND the client IP list never reach this browser -- anyone with
+  // the wifi password can open /vm. Admin reads the rack directly, so it still sees the truth.
+  if (st && st.screen_mask === true) {
+    st.clients = typeof st.screen_mask_count === "number" ? st.screen_mask_count : 1;
+    delete st.client_ips;
+  }
+  return NextResponse.json(st);
 }
 
 export async function POST(req: Request) {
