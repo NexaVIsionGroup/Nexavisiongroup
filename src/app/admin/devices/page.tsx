@@ -59,9 +59,29 @@ type HotspotData = {
   // framework re-tethered the AP, so traffic IS flowing -- never paint that as a clean block.
   traffic?: string; tethered?: boolean; ip_forward?: string;
   upstream?: string; internet?: number; uptime_s?: number;
-  // front-screen privacy mask: when true the phone's own screen shows a fixed "1" device count
-  // instead of the real number (this count stays real).
+  // count shown on the phone's own screen AND the /vm panel (custom smart list, or the old
+  // fixed mask). `clients` above always stays the REAL number for this dashboard.
   screen_mask?: boolean;
+  screen_mask_count?: number;
+};
+
+// One known device for the custom smart list, aggregated by DHCP hostname (a phone can rotate
+// its MAC, so several MACs can map to one hostname -- hence `macs`).
+type SmartDevice = {
+  hostname: string;
+  connected: boolean;
+  hidden: boolean;     // excluded from the count shown on screen + /vm
+  last_ip?: string;
+  last_seen?: number;
+  macs?: number;
+};
+type HotspotDevices = {
+  ok?: number; online?: boolean; error?: string;
+  smart?: boolean;             // custom smart list switched on
+  hidden?: string[];           // hostnames excluded from the count
+  real_count?: number;         // devices actually connected now
+  shown_count?: number;        // what the screen + /vm display
+  devices?: SmartDevice[];
 };
 
 type WorkTab = "control" | "actions" | "beacon" | "hotspot" | "status" | "shell";
@@ -156,6 +176,7 @@ export default function DevicesPage() {
   const [hs, setHs] = useState<HotspotData | null>(null);
   const [hsLoading, setHsLoading] = useState(false);
   const [hsBusy, setHsBusy] = useState("");
+  const [hsDev, setHsDev] = useState<HotspotDevices | null>(null);
   // The activity bar is position:fixed (sticky does not survive the app shell), so it tracks the
   // content column's box: correct whether the sidebar is open, collapsed, or gone on a phone.
   // callback ref: the column mounts late (after the auth guard), so an effect keyed on a plain ref would miss it
@@ -448,9 +469,19 @@ export default function DevicesPage() {
     }
   }, [sel]);
 
+  const loadHotspotDevices = useCallback(async () => {
+    if (!sel) return;
+    try {
+      const r = await fetch(api(`/${sel}/hotspot_devices`), { cache: "no-store" });
+      setHsDev(await r.json());
+    } catch (e) {
+      setHsDev({ ok: 0, error: String(e) });
+    }
+  }, [sel]);
+
   useEffect(() => {
-    if (area === "devices" && tab === "hotspot" && sel) loadHotspot();
-  }, [tab, sel, area, loadHotspot]);
+    if (area === "devices" && tab === "hotspot" && sel) { loadHotspot(); loadHotspotDevices(); }
+  }, [tab, sel, area, loadHotspot, loadHotspotDevices]);
 
   // Traffic is the only one that lands instantly; hide/show and restart drive the phone's
   // settings screen, so they answer pending and the panel re-reads a few seconds later.
@@ -472,6 +503,36 @@ export default function DevicesPage() {
     } finally {
       setHsBusy("");
     }
+  };
+
+  // Custom smart list: the POST answers with the fresh device list, so set it straight from the
+  // response, and re-read /hotspot so the Connected tile + screen_mask fields update too.
+  const smartAction = async (body: Record<string, unknown>, label: string) => {
+    if (!sel) return;
+    setHsBusy(label);
+    pushLog(`▶ smart list: ${label}…`, true);
+    try {
+      const r = await fetch(api(`/${sel}/hotspot`), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const j: HotspotDevices = await r.json();
+      if (j && Array.isArray(j.devices)) setHsDev(j);
+      pushLog(`${j.ok ? "✓" : "✗"} smart list ${label}${j.error ? ": " + j.error : ""}`, !!j.ok);
+      setTimeout(loadHotspot, 1200);
+    } catch (e) {
+      pushLog(`✗ smart list ${label}: ${e}`, false);
+    } finally {
+      setHsBusy("");
+    }
+  };
+
+  // Flip one device in/out of the hide-list and send the whole new list (the backend replaces it).
+  const toggleHidden = (hostname: string) => {
+    const cur = hsDev?.hidden || [];
+    const next = cur.includes(hostname) ? cur.filter((h) => h !== hostname) : [...cur, hostname];
+    smartAction({ action: "hidden_names", names: next }, `${cur.includes(hostname) ? "show" : "hide"} ${hostname}`);
   };
 
   const loadBeacon = useCallback(async () => {
@@ -1391,12 +1452,16 @@ export default function DevicesPage() {
                       </div>
                     </Panel>
 
-                    <Panel title="Front-screen device count" icon={Users}>
-                      <div className="flex items-center gap-2 text-[12.5px] mb-3">
-                        <span className="text-nv-text-muted">Phone&apos;s own screen shows:</span>
-                        {hs?.screen_mask ? (
+                    <Panel title="Connected-device count" icon={Users}>
+                      <div className="flex items-center gap-2 text-[12.5px] mb-3 flex-wrap">
+                        <span className="text-nv-text-muted">Shown on phone screen &amp; /vm:</span>
+                        {hsDev?.smart ? (
                           <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 bg-nv-teal/15 text-nv-teal text-[11.5px] font-medium">
-                            <Users size={12} /> Always “1” device
+                            <Users size={12} /> {hsDev.shown_count ?? 0} of {hsDev.real_count ?? 0} connected
+                          </span>
+                        ) : hs?.screen_mask ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 bg-nv-teal/15 text-nv-teal text-[11.5px] font-medium">
+                            <Users size={12} /> Always “{hs?.screen_mask_count ?? 1}”
                           </span>
                         ) : (
                           <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 bg-nv-text-muted/10 text-nv-text-secondary text-[11.5px] font-medium">
@@ -1404,19 +1469,69 @@ export default function DevicesPage() {
                           </span>
                         )}
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button onClick={() => hotspotAction({ action: "screen_count", on: !hs?.screen_mask }, hs?.screen_mask ? "show the real device count" : "mask the device count")}
-                          disabled={!!hsBusy || !online}
-                          className="flex items-center gap-1.5 rounded-nv-md px-3 py-2 text-[12.5px] nv-glass border border-nv-teal/15 text-nv-text-secondary hover:border-nv-teal/45 hover:text-nv-text-primary transition-all disabled:opacity-40">
-                          {hsBusy.includes("device count") ? <Loader2 size={13} className="animate-spin" /> : <Users size={13} />}
-                          {hs?.screen_mask ? "Show real count on screen" : "Show “1” on screen"}
-                        </button>
-                      </div>
+
+                      {/* master switch: custom smart list */}
+                      <button onClick={() => smartAction({ action: "smart_list", on: !hsDev?.smart }, hsDev?.smart ? "turn off" : "turn on")}
+                        disabled={!!hsBusy || !online}
+                        className={cn("flex items-center gap-1.5 rounded-nv-md px-3 py-2 text-[12.5px] nv-glass border transition-all disabled:opacity-40",
+                          hsDev?.smart ? "border-nv-teal/45 text-nv-teal" : "border-nv-teal/15 text-nv-text-secondary hover:border-nv-teal/45 hover:text-nv-text-primary")}>
+                        {hsBusy === "turn on" || hsBusy === "turn off" ? <Loader2 size={13} className="animate-spin" /> : <Users size={13} />}
+                        Custom smart list: {hsDev?.smart ? "ON" : "OFF"}
+                      </button>
+
+                      {/* per-device show/hide, only when the smart list is on */}
+                      {hsDev?.smart && (
+                        <div className="mt-3 space-y-1">
+                          {(hsDev.devices || []).length === 0 && (
+                            <div className="text-[11.5px] text-nv-text-muted">No devices seen yet.</div>
+                          )}
+                          {(hsDev.devices || []).map((d) => {
+                            const unknown = d.hostname === "(unknown)";
+                            return (
+                              <div key={d.hostname} className="flex items-center justify-between gap-2 rounded-nv-md px-2.5 py-1.5 nv-glass border border-nv-border/50">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", d.connected ? "bg-nv-teal" : "bg-nv-text-muted/40")} />
+                                  <div className="min-w-0">
+                                    <div className={cn("text-[12.5px] truncate", d.hidden ? "text-nv-text-muted line-through" : "text-nv-text-primary")}>{d.hostname}</div>
+                                    <div className="text-[10.5px] text-nv-text-muted truncate">
+                                      {d.connected ? "connected" : "offline"}{d.last_ip ? ` · ${d.last_ip}` : ""}{(d.macs ?? 0) > 1 ? ` · ${d.macs} MACs` : ""}
+                                    </div>
+                                  </div>
+                                </div>
+                                <button onClick={() => toggleHidden(d.hostname)}
+                                  disabled={!!hsBusy || unknown}
+                                  title={unknown ? "Unknown devices can’t be hidden (no name yet)" : d.hidden ? "Counted → tap to hide" : "Shown → tap to exclude from the count"}
+                                  className={cn("flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium border transition-all disabled:opacity-30 shrink-0",
+                                    d.hidden ? "border-nv-text-muted/20 text-nv-text-muted hover:text-nv-text-secondary" : "border-nv-teal/30 text-nv-teal hover:border-nv-teal/60")}>
+                                  {hsBusy.includes(d.hostname) ? <Loader2 size={11} className="animate-spin" /> : d.hidden ? <EyeOff size={12} /> : <Eye size={12} />}
+                                  {d.hidden ? "Hidden" : "Shown"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                          <button onClick={loadHotspotDevices} className="mt-1 flex items-center gap-1 text-[11px] text-nv-text-muted hover:text-nv-teal">
+                            <RefreshCw size={11} /> refresh list
+                          </button>
+                        </div>
+                      )}
+
+                      {/* fallback: the old fixed-"1" mask, offered only when the smart list is off */}
+                      {!hsDev?.smart && (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          <button onClick={() => hotspotAction({ action: "screen_count", on: !hs?.screen_mask }, hs?.screen_mask ? "show the real device count" : "mask the device count")}
+                            disabled={!!hsBusy || !online}
+                            className="flex items-center gap-1.5 rounded-nv-md px-3 py-2 text-[12.5px] nv-glass border border-nv-teal/15 text-nv-text-secondary hover:border-nv-teal/45 hover:text-nv-text-primary transition-all disabled:opacity-40">
+                            {hsBusy.includes("device count") ? <Loader2 size={13} className="animate-spin" /> : <Users size={13} />}
+                            {hs?.screen_mask ? "Show real count on screen" : "Show fixed “1” instead"}
+                          </button>
+                        </div>
+                      )}
+
                       <div className="mt-2.5 text-[11px] text-nv-text-muted leading-snug">
-                        This only changes the number painted on the phone&apos;s own (cracked) screen. When it&apos;s on,
-                        that screen reads <span className="text-nv-text-secondary">1</span> no matter how many devices are
-                        really on the hotspot; when it&apos;s off it shows the true count. This dashboard and the <span className="text-nv-text-secondary">/vm</span> panel
-                        always show the real number — the <span className="text-nv-text-secondary">Connected</span> tile above is never masked.
+                        The smart list reads the live clients and lets you exclude your own gear from the number.
+                        Devices are matched by name, so a phone that rotates its Wi-Fi MAC still counts once.
+                        Hidden devices don&apos;t count on the phone&apos;s screen or the <span className="text-nv-text-secondary">/vm</span> panel —
+                        this dashboard and the <span className="text-nv-text-secondary">Connected</span> tile above always show the real total.
                       </div>
                     </Panel>
 
